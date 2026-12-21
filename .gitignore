@@ -1,2 +1,10 @@
 supabase/.temp/
 
+
+.env
+.env.*
+!.env.example
+at-case-*.json
+*.sqlite*
+node_modules/
+.DS_Store
