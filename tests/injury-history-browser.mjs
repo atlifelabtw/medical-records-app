@@ -45,9 +45,16 @@ async function session(viewport,role='super_admin'){
     {...base,id:'r2',visit_date:'2026-01-01',record_body_parts:[right('右膝虛構歷史')]},
     {...base,id:'r3',visit_date:'2026-09-03',record_body_parts:[],body_part:'舊傷膝踝',treatment:'舊格式共用處理'},
     {...base,id:'r4',visit_date:'2026-09-07',record_body_parts:[left('左膝虛構近期')]},
-    {...base,id:'r5',visit_date:'2026-01-07',record_body_parts:[body('elbow','right','右肘','舊右肘','其他處理')]}
+    {...base,id:'r5',visit_date:'2026-01-07',record_body_parts:[body('elbow','right','右肘','舊右肘','其他處理')]},
+    {...base,id:'r6',visit_date:'2026-09-06',record_body_parts:[body('knee','bilateral','雙側膝','共同追蹤','評估')]},
+    {...base,id:'r7',visit_date:'2026-09-05',record_body_parts:[body('back','none','下背','中央追蹤','評估')]},
+    {...base,id:'r8',visit_date:'2025-09-05',record_body_parts:[body('old','none','舊部位','歷史紀錄','評估')]}
   ];
-  data.body_part_options.push({id:'knee',name:'膝',category:'下肢',side_rule:'required',sort_order:1,is_active:true});
+  data.body_part_options.push({id:'knee',name:'膝',category:'下肢',side_rule:'required',sort_order:1,is_active:true},
+    {id:'elbow',name:'肘',category:'上肢',side_rule:'required',sort_order:2,is_active:true},
+    {id:'shoulder',name:'肩',category:'上肢',side_rule:'required',sort_order:3,is_active:true},
+    {id:'back',name:'下背',category:'軀幹',side_rule:'none',sort_order:4,is_active:true},
+    {id:'old',name:'舊部位',category:'其他',side_rule:'none',sort_order:5,is_active:false});
 
   const context=await browser.newContext({viewport,locale:'zh-TW',timezoneId:'Asia/Taipei',hasTouch:viewport.width<=1024});
   await context.addInitScript(()=>localStorage.setItem('medical_session',JSON.stringify({access_token:'synthetic-test-session'})));
@@ -74,40 +81,40 @@ try {
   const {context,page,requests}=await session(viewport);
   await page.goto(origin+'/after/#home');await page.locator('.homeCategory').first().waitFor();
   await page.locator('[data-home-category="pitcher"]').click();
-  await page.locator('[data-patient="p0"]').click();await page.locator('#historyBodySelect').waitFor();
+  await page.locator('[data-patient="p0"]').click();await page.locator('#historyBodyGroups').waitFor();
+  const body=label=>page.locator('#historyBodyGroups').getByRole('button',{name:label,exact:true}),side=value=>page.locator('[data-history-side="'+value+'"]'),clear=()=>page.locator('#historyClear').click();
   assert.equal(await page.locator('#historyRangeSelect').isDisabled(),true);
-  assert.equal(await page.locator('.recordFile').count(),6);
-  async function selectBody(label){await page.locator('#historyBodySelect').selectOption({label});}
-  await selectBody('右膝');
-  assert.equal(await page.locator('[data-history-record]').count(),3);
-  assert.equal(await page.locator('#historyRangeSelect').isEnabled(),true);
-  assert.ok((await page.locator('#patientHistoryResults').innerText()).includes('右膝虛構近期 <安全>'));
+  assert.equal(await page.locator('.recordFile').count(),9);
+  assert.equal(await body('肩').count(),1);assert.equal(await body('舊部位（已停用）').count(),1);
+  await side('right').click();await body('膝').click();
+  assert.equal(await page.locator('[data-history-record]').count(),4);
+  assert.equal(await side('right').getAttribute('aria-pressed'),'true');
+  assert.ok((await page.locator('#patientHistoryResults').innerText()).includes('雙側膝'));
   assert.ok(!(await page.locator('#patientHistoryResults').innerText()).includes('不可出現在右膝篩選'));
   assert.equal(await page.locator('[data-edit]').count(),0);
-  await page.locator('#historyRangeSelect').selectOption('30');assert.equal(await page.locator('[data-history-record]').count(),1);
-  await page.locator('#historyRangeSelect').selectOption('90');assert.equal(await page.locator('[data-history-record]').count(),2);
+  await page.locator('#historyRangeSelect').selectOption('30');assert.equal(await page.locator('[data-history-record]').count(),2);
+  await page.locator('#historyRangeSelect').selectOption('90');assert.equal(await page.locator('[data-history-record]').count(),3);
   await page.locator('#historyRangeSelect').selectOption('custom');
-  assert.equal(await page.locator('#historyCustomDates').isVisible(),true);
-  assert.equal(await page.locator('[data-history-record]').count(),0);
+  assert.equal(await page.locator('#historyCustomDates').isVisible(),true);assert.equal(await page.locator('[data-history-record]').count(),0);
   await page.locator('#historyStartDate').fill('2026-01-01');await page.locator('#historyEndDate').fill('2026-07-01');
   await page.locator('#historyEndDate').dispatchEvent('change');assert.equal(await page.locator('[data-history-record]').count(),2);
   await page.locator('#historyStartDate').fill('2026-07-02');await page.locator('#historyStartDate').dispatchEvent('change');
   assert.equal(await page.locator('[data-history-record]').count(),0);assert.ok((await page.locator('#patientHistoryStatus').innerText()).includes('不得晚於'));
-  await page.locator('#historyRangeSelect').selectOption('0');assert.equal(await page.locator('#historyCustomDates').isVisible(),false);assert.equal(await page.locator('[data-history-record]').count(),3);
-  await page.locator('#historyRangeSelect').selectOption('0');await selectBody('左膝');assert.equal(await page.locator('[data-history-record]').count(),2);
-  await selectBody('右肘');await page.locator('#historyRangeSelect').selectOption('30');assert.equal(await page.locator('[data-history-record]').count(),0);
-  assert.ok((await page.locator('#patientHistoryResults').innerText()).includes('沒有符合的紀錄'));
-  await selectBody('舊格式：舊傷膝踝');assert.equal(await page.locator('[data-history-record]').count(),1);
-  assert.ok((await page.locator('#patientHistoryResults').innerText()).includes('舊資料沒有獨立'));
-  assert.ok(!(await page.locator('#patientHistoryResults').innerText()).includes('舊格式共用處理'));
-  await selectBody('右膝');await page.locator('[data-history-open="r0"]').click();
-  assert.equal(await page.locator('#historyBodySelect').inputValue(),'0');assert.equal(await page.locator('#historyRangeSelect').isDisabled(),true);
-  const current=page.locator('[data-record="r0"]');assert.equal(await current.isVisible(),true);
-  assert.ok((await current.innerText()).includes('不可出現在右膝篩選'));
+  await page.locator('#historyRangeSelect').selectOption('0');assert.equal(await page.locator('#historyCustomDates').isVisible(),false);assert.equal(await page.locator('[data-history-record]').count(),4);
+  await body('肘').click();assert.equal(await page.locator('[data-history-record]').count(),5);
+  await body('肘').click();await side('left').click();assert.equal(await page.locator('[data-history-record]').count(),3);
+  await side('bilateral').click();assert.equal(await page.locator('[data-history-record]').count(),1);
+  await clear();await side('none').click();await body('下背').click();assert.equal(await page.locator('[data-history-record]').count(),1);
+  await clear();await body('肩').click();assert.equal(await page.locator('[data-history-record]').count(),0);
+  await clear();await body('舊部位（已停用）').click();assert.equal(await page.locator('[data-history-record]').count(),1);
+  await clear();await body('舊格式：舊傷膝踝').click();assert.equal(await page.locator('[data-history-record]').count(),1);assert.ok((await page.locator('#patientHistoryResults').innerText()).includes('舊資料沒有獨立'));
+  await clear();await side('right').click();await body('膝').click();await page.locator('[data-history-open="r0"]').click();
+  assert.equal(await side('all').getAttribute('aria-pressed'),'true');assert.equal(await page.locator('#historyRangeSelect').isDisabled(),true);
+  const current=page.locator('[data-record="r0"]');assert.equal(await current.isVisible(),true);assert.ok((await current.innerText()).includes('不可出現在右膝篩選'));
   await current.locator('[data-edit]').click();await page.locator('#modal[open]').waitFor();await page.locator('#cancel').click();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   assert.ok(!requests.some(r=>/save_structured_record|delete_record|restore_case_library_backup/.test(r.path)));
-  console.log('PASS '+viewport.width+'px: default date view, side filter, time windows, empty, old format, original record/edit, horizontal width, no writes');
+  console.log('PASS '+viewport.width+'px: category buttons, multiple selection, sides, date range, inactive/legacy, full record, no writes');
   await context.close();
  }
  assert.deepEqual(errors,[]);
