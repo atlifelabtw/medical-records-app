@@ -70,7 +70,69 @@ function applyRoute(){if(!profile||!patients)return;if(!location.hash)history.re
 const recordBodiesView=r=>(r.record_body_parts||[]).length?`<div class="savedBodies"><b>部位：</b>${r.record_body_parts.map(x=>`<div class="savedBody"><strong>${esc(x.display_name)}</strong>${x.notes?`<p><b>部位備註：</b>${esc(x.notes)}</p>`:''}<p><b>處理方式：</b>${esc((x.record_body_part_treatments||[]).map(t=>t.display_name).join('、')||'未填寫')}</p></div>`).join('')}</div>`:`<p><b>部位：</b>${esc(r.body_part)}</p>`;
 const recordsByVisitDate=records=>{const groups=new Map;for(const record of records||[]){const date=record.visit_date||'未設定日期';if(!groups.has(date))groups.set(date,[]);groups.get(date).push(record)}return[...groups.entries()].sort(([a],[b])=>b.localeCompare(a))};
 const recordEntryView=(r,index,total)=>{const changedByOther=r.created_by&&r.updated_by&&r.created_by!==r.updated_by;return`<section class="recordBody" data-record="${r.id}">${total>1?`<h3>紀錄 ${index+1}</h3>`:''}${recordBodiesView(r)}<p><b>整體備註：</b>${esc(r.notes)}</p><div class="recordMetaBar">${memberAudit(r)}${changedByOther?`<small>由 ${esc(memberName(r.created_by))} 建立・最後由 ${esc(memberName(r.updated_by))} 修改</small>`:''}</div><div class="recordActions"><button data-edit="${r.id}">編輯</button><button data-copy="${r.id}">複製</button><button data-delete="${r.id}">刪除</button></div></section>`};
-function openPatient(id,returnRoute=null){const p=patients.find(x=>x.id===id);if(!p)return navigate('library',{replace:true});if(!returnRoute){const encoded=location.hash.split('/').slice(2).join('/');returnRoute=encoded?decodeURIComponent(encoded):'library'}currentView='patient';showToolbar(false);rememberPatientOpen(id);const cat=categories.find(c=>c.id===p.category_id),dateGroups=recordsByVisitDate(p.records),backLabel=returnRoute.startsWith('category/')?categories.find(c=>c.id===returnRoute.split('/')[1])?.name||'個案庫':returnRoute==='all'?'全部個案':returnRoute==='recent'?'最近使用':returnRoute==='search'?'搜尋結果':'個案庫',patientCrumbs=returnRoute.startsWith('category/')?[{label:'個案庫',route:'library'},{label:backLabel,route:returnRoute},{label:p.name}]:returnRoute==='all'?[{label:'個案庫',route:'library'},{label:'全部個案',route:'all'},{label:p.name}]:returnRoute==='recent'?[{label:'最近使用',route:'recent'},{label:p.name}]:returnRoute==='search'?[{label:'搜尋個案',route:'search'},{label:p.name}]:[{label:'個案庫',route:'library'},{label:p.name}];setBreadcrumb(patientCrumbs);$('#pageTitle').textContent=p.name;$('#workspace').innerHTML=`<div class="caseHead"><div><h2>📁 ${esc(p.name)}</h2><div class="caseMeta">${esc(cat?.name||'未分類')} · 建立 ${new Date(p.created_at).toLocaleDateString('zh-TW')} · ${p.records.length} 筆</div></div><div><button id="deletePatient">刪除個案</button><button id="editPatient">編輯個案</button><button id="movePatient">移動分類</button><button class="primary" id="addRecord">＋ 新增紀錄</button></div></div>${dateGroups.map(([date,records])=>`<details class="recordFile"><summary>📁 ${date.replaceAll('-','/')}<small>${records.length>1?` ${records.length} 筆紀錄`:''}</small></summary>${records.map((r,i)=>recordEntryView(r,i,records.length)).join('')}</details>`).join('')}`;$('#deletePatient').onclick=()=>deletePatient(p);$('#editPatient').onclick=()=>editPatient(p);$('#movePatient').onclick=()=>movePatient(p);$('#addRecord').onclick=()=>recordForm(p);document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>recordForm(p,p.records.find(r=>r.id===b.dataset.edit)));document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>recordForm(p,p.records.find(r=>r.id===b.dataset.copy),true));document.querySelectorAll('[data-delete]').forEach(b=>b.onclick=()=>deleteRecord(p,b.dataset.delete));renderSide()}
+function historyBodyKey(body){
+  const side=String(body.side??'');
+  const id=body.body_part_option_id;
+  return JSON.stringify(id!=null&&String(id)!==''?['structured',String(id),side]:['unlinked',String(body.display_name??'').trim(),side]);
+}
+function historyBodyEntries(record){
+  const bodies=Array.isArray(record.record_body_parts)?record.record_body_parts:[];
+  if(bodies.length) return bodies.map(body=>({key:historyBodyKey(body),label:String(body.display_name??'未命名部位'),body,legacy:false}));
+  const label=String(record.body_part??'').trim();
+  return label?[{key:JSON.stringify(['legacy',label]),label:`舊格式：${label}`,body:null,legacy:true}]:[];
+}
+function patientHistoryOptions(records){
+  const result=new Map();
+  for(const [,group] of recordsByVisitDate(records)){
+    for(const record of group){
+      for(const entry of historyBodyEntries(record)){
+        if(!result.has(entry.key)) result.set(entry.key,{key:entry.key,label:entry.label});
+      }
+    }
+  }
+  return [...result.values()];
+}
+function filterPatientHistory(records,key,days=0){
+  const cutoff=new Date();
+  if(days>0) cutoff.setDate(cutoff.getDate()-(days-1));
+  const start=days>0?cutoff.toLocaleDateString('sv-SE'):'';
+  const today=new Date().toLocaleDateString('sv-SE');
+  return (records||[]).flatMap(record=>{
+    if(start&&(!/^\d{4}-\d{2}-\d{2}$/.test(record.visit_date||'')||record.visit_date<start||record.visit_date>today))return [];
+    const matches=historyBodyEntries(record).filter(entry=>entry.key===key);
+    return matches.length?[{...record,historyEntries:matches}]:[];
+  });
+}
+function patientHistoryEntryView(record){
+  return `<section class="recordBody" data-history-record="${esc(record.id)}"><div class="savedBodies">${record.historyEntries.map(({body,legacy,label})=>legacy?`<div class="savedBody"><strong>${esc(label)}</strong><p>舊資料沒有獨立的部位備註及處理方式，請以完整病歷為準。</p></div>`:`<div class="savedBody"><strong>${esc(label)}</strong>${body.notes?`<p><b>部位備註：</b>${esc(body.notes)}</p>`:''}<p><b>處理方式：</b>${esc((body.record_body_part_treatments||[]).map(t=>t.display_name).join('、')||'未填寫')}</p></div>`).join('')}</div><div class="recordActions"><button type="button" data-history-open="${esc(record.id)}">看完整紀錄</button></div></section>`;
+}
+function patientHistoryControls(records){
+  const options=patientHistoryOptions(records);
+  return `<section class="recordBody"><h3>傷勢追蹤</h3><label class="field">依部位檢視<select id="historyBodySelect"><option value="0">全部部位（完整日期檢視）</option>${options.map((entry,i)=>`<option value="${i+1}">${esc(entry.label)}</option>`).join('')}</select></label><label class="field">時間範圍<select id="historyRangeSelect" disabled><option value="0">全部期間</option><option value="30">最近 30 天</option><option value="90">最近 90 天</option></select></label><p id="patientHistoryStatus" role="status" aria-live="polite">依日期顯示完整紀錄。</p></section><div id="patientHistoryResults"></div>`;
+}
+function bindPatientHistory(p){
+  const chosen=$('#historyBodySelect'),range=$('#historyRangeSelect'),results=$('#patientHistoryResults'),status=$('#patientHistoryStatus');
+  const options=patientHistoryOptions(p.records);
+  function fullDateView(openRecordId=null){
+    results.innerHTML=recordsByVisitDate(p.records).map(([date,records])=>`<details class="recordFile"${openRecordId&&records.some(r=>r.id===openRecordId)?' open':''}><summary>📁 ${esc(date.replaceAll('-','/'))}<small>${records.length>1?` ${records.length} 筆紀錄`:''}</small></summary>${records.map((r,i)=>recordEntryView(r,i,records.length)).join('')}</details>`).join('');
+    range.disabled=true;range.value='0';status.textContent='依日期顯示完整紀錄。';
+    results.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>recordForm(p,p.records.find(r=>r.id===b.dataset.edit)));
+    results.querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>recordForm(p,p.records.find(r=>r.id===b.dataset.copy),true));
+    results.querySelectorAll('[data-delete]').forEach(b=>b.onclick=()=>deleteRecord(p,b.dataset.delete));
+  }
+  function updateHistory(){
+    const selected=options[Number(chosen.value)-1];
+    if(!selected){fullDateView();return}
+    range.disabled=false;
+    const records=filterPatientHistory(p.records,selected.key,Number(range.value));
+    const groups=recordsByVisitDate(records);
+    status.textContent=`${selected.label}：${records.length} 筆紀錄、${groups.length} 個日期。僅顯示所選部位，不會修改原始病歷。`;
+    results.innerHTML=groups.length?groups.map(([date,records])=>`<details class="recordFile" open><summary>📁 ${esc(date.replaceAll('-','/'))}<small> ${records.length} 筆紀錄</small></summary>${records.map(patientHistoryEntryView).join('')}</details>`).join(''):'<p>這段期間沒有符合的紀錄。</p>';
+    results.querySelectorAll('[data-history-open]').forEach(button=>button.onclick=()=>{chosen.value='0';fullDateView(button.dataset.historyOpen);const record=Array.from(results.querySelectorAll('[data-record]')).find(el=>el.dataset.record===button.dataset.historyOpen);record?.scrollIntoView({block:'nearest'});record?.querySelector('[data-edit]')?.focus({preventScroll:true});});
+  }
+  chosen.onchange=updateHistory;range.onchange=updateHistory;fullDateView();
+}
+function openPatient(id,returnRoute=null){const p=patients.find(x=>x.id===id);if(!p)return navigate('library',{replace:true});if(!returnRoute){const encoded=location.hash.split('/').slice(2).join('/');returnRoute=encoded?decodeURIComponent(encoded):'library'}currentView='patient';showToolbar(false);rememberPatientOpen(id);const cat=categories.find(c=>c.id===p.category_id),backLabel=returnRoute.startsWith('category/')?categories.find(c=>c.id===returnRoute.split('/')[1])?.name||'個案庫':returnRoute==='all'?'全部個案':returnRoute==='recent'?'最近使用':returnRoute==='search'?'搜尋結果':'個案庫',patientCrumbs=returnRoute.startsWith('category/')?[{label:'個案庫',route:'library'},{label:backLabel,route:returnRoute},{label:p.name}]:returnRoute==='all'?[{label:'個案庫',route:'library'},{label:'全部個案',route:'all'},{label:p.name}]:returnRoute==='recent'?[{label:'最近使用',route:'recent'},{label:p.name}]:returnRoute==='search'?[{label:'搜尋個案',route:'search'},{label:p.name}]:[{label:'個案庫',route:'library'},{label:p.name}];setBreadcrumb(patientCrumbs);$('#pageTitle').textContent=p.name;$('#workspace').innerHTML=`<div class="caseHead"><div><h2>📁 ${esc(p.name)}</h2><div class="caseMeta">${esc(cat?.name||'未分類')} · 建立 ${new Date(p.created_at).toLocaleDateString('zh-TW')} · ${p.records.length} 筆</div></div><div><button id="deletePatient">刪除個案</button><button id="editPatient">編輯個案</button><button id="movePatient">移動分類</button><button class="primary" id="addRecord">＋ 新增紀錄</button></div></div>${patientHistoryControls(p.records)}`;$('#deletePatient').onclick=()=>deletePatient(p);$('#editPatient').onclick=()=>editPatient(p);$('#movePatient').onclick=()=>movePatient(p);$('#addRecord').onclick=()=>recordForm(p);bindPatientHistory(p);renderSide()}
 
 function form(title,html,save,label='儲存'){$('#modal').classList.remove('recordModal','statsModal','statsHasBack');$('#modalTitle').textContent=title;$('#modalFields').innerHTML=html;$('#submitButton').textContent=label;$('#modalBack').hidden=!settingContext;modalDirty=false;if(!$('#modal').open)$('#modal').showModal();$('#modalForm').onsubmit=async e=>{e.preventDefault();$('#submitButton').disabled=true;try{const x=await save(new FormData(e.target));if(x?.keepOpen)return;if(x?.error)return alert(friendlyError(x.error.message));modalDirty=false;$('#modal').close();settingContext=false;await load()}catch(err){alert(`操作失敗：${friendlyError(err?.message)}`)}finally{$('#submitButton').disabled=false}}}
 const opts=id=>categories.map(c=>`<option value="${c.id}" ${c.id===id?'selected':''}>${esc(c.name)}</option>`).join('');const closeModal=()=>{const wasSetting=settingContext;$('#modal').close();modalDirty=false;settingContext=false;if(currentView==='new-patient')navigate('home',{replace:true});else if(wasSetting)setBreadcrumb([{label:'系統設定'}])};$('#cancel').onclick=closeModal;$('#modalClose').onclick=closeModal;$('#modalBack').onclick=()=>{$('#modal').close();modalDirty=false;settingContext=false;navigate('settings',{replace:true})};
