@@ -86,6 +86,14 @@ try {
   assert.equal(await page.locator('[data-edit]').count(),0);
   await page.locator('#historyRangeSelect').selectOption('30');assert.equal(await page.locator('[data-history-record]').count(),1);
   await page.locator('#historyRangeSelect').selectOption('90');assert.equal(await page.locator('[data-history-record]').count(),2);
+  await page.locator('#historyRangeSelect').selectOption('custom');
+  assert.equal(await page.locator('#historyCustomDates').isVisible(),true);
+  assert.equal(await page.locator('[data-history-record]').count(),0);
+  await page.locator('#historyStartDate').fill('2026-01-01');await page.locator('#historyEndDate').fill('2026-07-01');
+  await page.locator('#historyEndDate').dispatchEvent('change');assert.equal(await page.locator('[data-history-record]').count(),2);
+  await page.locator('#historyStartDate').fill('2026-07-02');await page.locator('#historyStartDate').dispatchEvent('change');
+  assert.equal(await page.locator('[data-history-record]').count(),0);assert.ok((await page.locator('#patientHistoryStatus').innerText()).includes('不得晚於'));
+  await page.locator('#historyRangeSelect').selectOption('0');assert.equal(await page.locator('#historyCustomDates').isVisible(),false);assert.equal(await page.locator('[data-history-record]').count(),3);
   await page.locator('#historyRangeSelect').selectOption('0');await selectBody('左膝');assert.equal(await page.locator('[data-history-record]').count(),2);
   await selectBody('右肘');await page.locator('#historyRangeSelect').selectOption('30');assert.equal(await page.locator('[data-history-record]').count(),0);
   assert.ok((await page.locator('#patientHistoryResults').innerText()).includes('沒有符合的紀錄'));
