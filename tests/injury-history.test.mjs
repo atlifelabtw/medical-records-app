@@ -7,7 +7,7 @@ const start=source.indexOf('function historyBodyKey('),end=source.indexOf('funct
 assert.ok(start>0&&end>start);
 const grouping=source.split('\n').find(x=>x.startsWith('const recordsByVisitDate='));
 const context=vm.createContext({esc:x=>String(x??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;')});
-vm.runInContext(grouping+'\n'+source.slice(start,end)+'\nthis.h={historyBodyKey,historyBodyEntries,patientHistoryOptions,filterPatientHistory,patientHistoryControls,patientHistoryEntryView};',context);
+vm.runInContext(grouping+'\n'+source.slice(start,end)+'\nthis.h={historyBodyKey,historyBodyEntries,patientHistoryOptions,historyIsDate,historyCustomRange,filterPatientHistory,patientHistoryControls,patientHistoryEntryView};',context);
 const h=context.h;
 const plain=x=>JSON.parse(JSON.stringify(x));
 const dateAgo=days=>{const d=new Date();d.setDate(d.getDate()-days);return d.toLocaleDateString('sv-SE')};
@@ -39,4 +39,17 @@ test('filtered output renders only matching body and escapes notes; no changes t
 });
 test('all mode preserved as default and no-record controls available',()=>{
  const markup=h.patientHistoryControls([]);assert.ok(markup.includes('全部部位（完整日期檢視）'));assert.ok(markup.includes('historyRangeSelect" disabled'));assert.ok(markup.includes('patientHistoryResults'));
+});
+
+test('custom range inclusive, same day, older date, invalid or reversed dates',()=>{
+ const key=h.historyBodyKey(right),a={id:'old',visit_date:'2023-02-28',record_body_parts:[right]},z={id:'middle',visit_date:'2024-02-29',record_body_parts:[right]},c={id:'recent',visit_date:'2025-01-01',record_body_parts:[right]},other={id:'left',visit_date:'2024-02-29',record_body_parts:[left]};
+ const data=[a,z,c,other],before=JSON.stringify(data);
+ assert.deepEqual(plain(h.filterPatientHistory(data,key,'custom','2023-02-28','2024-02-29').map(x=>x.id)),['old','middle']);
+ assert.deepEqual(plain(h.filterPatientHistory(data,key,'custom','2024-02-29','2024-02-29').map(x=>x.id)),['middle']);
+ for(const [start,end] of [['','2024-02-29'],['2024-02-29',''],['2024-02-30','2024-03-01'],['2024-03-01','2024-02-29']]){
+  assert.ok(h.historyCustomRange(start,end).error);assert.equal(h.filterPatientHistory(data,key,'custom',start,end).length,0);
+ }
+ assert.ok(!h.historyCustomRange('2024-02-29','2024-02-29').error);
+ assert.equal(JSON.stringify(data),before);
+ const markup=h.patientHistoryControls(data);assert.ok(markup.includes('自訂日期區間'));assert.ok(markup.includes('historyCustomDates" hidden'));
 });
